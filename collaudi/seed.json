@@ -1,0 +1,225 @@
+{
+ "catalogo": {
+  "DI": [
+   "6ES7 131-6BF00-0AA0",
+   "6ES7 131-6BF01-0AA0",
+   "6ES7 131-6BF00-0BA0",
+   "6ES7 131-6BF01-0BA0",
+   "6ES7 131-6BF00-0CA0",
+   "6ES7 131-6BF00-0DA0",
+   "6ES7 131-6BH00-0BA0",
+   "6ES7 131-6BH01-0BA0",
+   "6ES7 131-6BF60-0AA0",
+   "6ES7 131-6BF61-0AA0",
+   "6ES7 131-6CF00-0AU0",
+   "6ES7 131-6FD00-0BB1",
+   "6ES7 131-6FD01-0BB1",
+   "6ES7 131-6TF00-0CA0"
+  ],
+  "DO": [
+   "6ES7 132-6BD20-0BA0",
+   "6ES7 132-6BD20-0CA0",
+   "6ES7 132-6BD20-0DA0",
+   "6ES7 132-6BF00-0AA0",
+   "6ES7 132-6BF01-0AA0",
+   "6ES7 132-6BF00-0BA0",
+   "6ES7 132-6BF01-0BA0",
+   "6ES7 132-6BF00-0CA0",
+   "6ES7 132-6BF60-0AA0",
+   "6ES7 132-6BF61-0AA0",
+   "6ES7 132-6BH00-0AA0",
+   "6ES7 132-6BH00-0BA0",
+   "6ES7 132-6BH01-0BA0",
+   "6ES7 132-6FD00-0BB1",
+   "6ES7 132-6FD00-0CU0",
+   "6ES7 132-6GD50-0BA0",
+   "6ES7 132-6GD51-0BA0",
+   "6ES7 132-6HC50-0BU0",
+   "6ES7 132-6HD00-0BB0",
+   "6ES7 132-6HD00-0BB1",
+   "6ES7 132-6HD01-0BB1",
+   "6ES7 132-6MD00-0BB1"
+  ],
+  "SI": [
+   "6ES7 136-6BA00-0CA0",
+   "6ES7 136-6BA01-0CA0"
+  ],
+  "SO": [
+   "6ES7 136-6RA00-0BF0",
+   "6ES7 136-6DB00-0CA0",
+   "6ES7 136-6DC00-0CA0"
+  ],
+  "AnaIn": [
+   "6ES7 134-6FB00-0BA1",
+   "6ES7 134-6FF00-0AA1",
+   "6ES7 134-6GB00-0BA1",
+   "6ES7 134-6GD00-0BA1",
+   "6ES7 134-6GD01-0BA1",
+   "6ES7 134-6HB00-0CA1",
+   "6ES7 134-6HB00-0DA1",
+   "6ES7 134-6HD00-0BA1",
+   "6ES7 134-6HD01-0BA1",
+   "6ES7 134-6JD00-0DA1",
+   "6ES7 134-6JD00-0CA1",
+   "6ES7 134-6JF00-0CA1",
+   "6ES7 134-6TD00-0CA1",
+   "7MH4 134-6LB00-0DA0"
+  ],
+  "AnaOut": [
+   "6ES7 135-6FB00-0BA1",
+   "6ES7 135-6GB00-0BA1",
+   "6ES7 135-6HB00-0CA1",
+   "6ES7 135-6HB00-0DA1",
+   "6ES7 135-6HD00-0BA1",
+   "6ES7 135-6TD00-0CA1"
+  ],
+  "SafeAnaIn": [
+   "6ES7 136-6AA00-0CA1",
+   "6ES7 136-6AB00-0CA1"
+  ],
+  "IM": [
+   "6ES7 155-6AU00-0BN0",
+   "6ES7 155-6AU01-0BN0",
+   "6ES7 155-6AU02-0BN0"
+  ]
+ },
+ "checklist": [
+  {
+   "area": "Elettrico",
+   "cat": "Hardware",
+   "descr": "Componenti fissati correttamente e cablaggio ordinato"
+  },
+  {
+   "area": "Elettrico",
+   "cat": "Etichettatura",
+   "descr": "Cavi, morsetti e componenti siglati come da schema"
+  },
+  {
+   "area": "Elettrico",
+   "cat": "Hardware",
+   "descr": "Serraggio morsetti di potenza verificato"
+  },
+  {
+   "area": "Elettrico",
+   "cat": "Hardware",
+   "descr": "Pressacavi serrati, grado IP del quadro rispettato"
+  },
+  {
+   "area": "Elettrico",
+   "cat": "Hardware",
+   "descr": "Ventilazione / condizionamento quadro funzionante"
+  },
+  {
+   "area": "Elettrico",
+   "cat": "Etichettatura",
+   "descr": "Targa dati quadro e marcatura presenti"
+  },
+  {
+   "area": "Meccanico",
+   "cat": "Pneumatica",
+   "descr": "Assenza di perdite d'aria e regolazione corretta dei pressostati"
+  },
+  {
+   "area": "Meccanico",
+   "cat": "Protezioni",
+   "descr": "Ripari fissi montati; ripari mobili con interblocchi installati"
+  },
+  {
+   "area": "Elettrico",
+   "cat": "Documentazione",
+   "descr": "Presenza schemi elettrici e manuale d'uso a bordo macchina"
+  },
+  {
+   "area": "Elettrico",
+   "cat": "Documentazione",
+   "descr": "Presentazione manuali a bordo macchina"
+  },
+  {
+   "area": "Software",
+   "cat": "Software",
+   "descr": "Backup progetto PLC / HMI archiviato con versione"
+  },
+  {
+   "area": "Software",
+   "cat": "Software",
+   "descr": "Utenti e password HMI configurati"
+  },
+  {
+   "area": "Software",
+   "cat": "Software",
+   "descr": "Data/ora PLC e HMI sincronizzate"
+  },
+  {
+   "area": "Software",
+   "cat": "Teleassistenza",
+   "descr": "Teleassistenza raggiungibile da remoto"
+  }
+ ],
+ "funzionali": [
+  {
+   "area": "Software",
+   "gruppo": "Prove funzionali",
+   "controllo": "Avviamento manuale"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prove funzionali",
+   "controllo": "Avviamento automatico"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prove funzionali",
+   "controllo": "Ciclo completo di lavoro"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prove funzionali",
+   "controllo": "Gestione allarmi (lista allarmi HMI verificata)"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prove funzionali",
+   "controllo": "Ripartenza dopo blackout"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prove funzionali",
+   "controllo": "Gestione ricette"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prove funzionali",
+   "controllo": "Arresto di emergenza: tempo di arresto conforme"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prove funzionali",
+   "controllo": "Segnali di scambio con linee a monte / valle"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prestazioni",
+   "controllo": "Tempo ciclo conforme alle specifiche"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prestazioni",
+   "controllo": "Precisione / ripetibilità"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prestazioni",
+   "controllo": "Simulazione ciclo a vuoto"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prestazioni",
+   "controllo": "Prova con materiale"
+  },
+  {
+   "area": "Software",
+   "gruppo": "Prestazioni",
+   "controllo": "Produzione oraria come da richiesta cliente"
+  }
+ ]
+}
