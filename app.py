@@ -20,32 +20,13 @@ from collaudi import calcoli as K
 from collaudi import excel as X
 from collaudi import modello as M
 from collaudi import report as R
+from collaudi import stile as S
 from collaudi.archivio import Archivio, DBError
 
-st.set_page_config(page_title="Collaudi impianti", page_icon="📋", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="Collaudi - Vimek", page_icon="📋", layout="wide", initial_sidebar_state="expanded")
 
-NAVY = "#052341"
-st.markdown(f"""
-<style>
-.block-container {{padding-top: 1.6rem; padding-bottom: 3rem; max-width: 100%;}}
-h1, h2, h3 {{color: {NAVY};}}
-[data-testid="stSidebar"] {{background: #f3f6f9;}}
-.plate {{background:{NAVY}; color:#fff; border-radius:10px; padding:14px 20px; margin-bottom:14px;
-        display:flex; flex-wrap:wrap; gap:8px 34px; align-items:flex-end;}}
-.plate .big {{font-size:44px; font-weight:700; line-height:1;}}
-.plate small {{display:block; color:#a9bfd6; font-size:12px; margin-bottom:2px;}}
-.plate b {{font-size:17px; font-weight:600;}}
-.badge {{display:inline-block; padding:4px 10px; border-radius:5px; font-weight:700; font-size:14px;}}
-.b-pos {{background:#e0f2e7; color:#1b7440;}} .b-ris {{background:#fbeed2; color:#8d5b00;}}
-.b-neg {{background:#fbe3df; color:#b42318;}} .b-nd {{background:#e9edf1; color:#5f6b78;}}
-.big-verdict {{font-size:24px; padding:8px 16px;}}
-.hint {{color:#5a6b7d; font-size:0.88rem;}}
-.statline {{color:#5a6b7d; font-size:0.95rem; margin:-6px 0 8px 0;}}
-.statline b {{color:#0d1e2f;}} .statline .nok {{color:#b42318;}}
-.sign {{border:1px solid #d3dbe4; border-radius:6px; padding:8px 12px; min-height:88px; margin-bottom:10px;}}
-.sign span {{color:#5a6b7d; font-size:12px;}}
-</style>
-""", unsafe_allow_html=True)
+NAVY = S.VIMEK_NAVY
+S.inject_stile()
 
 ICON = {"ok": "🟢", "acc": "🟠", "nok": "🔴", "parz": "🔵", "": "⚪", "unused": "▫️"}
 STATI = ["Da iniziare", "In corso", "Da chiudere", "Chiuso"]
@@ -74,15 +55,32 @@ def controllo_accesso():
     if not pw or st.session_state.get("_auth_ok"):
         return
     import hmac
-    st.title("📋 Collaudi impianti")
-    with st.form("login"):
-        x = st.text_input("Password", type="password")
-        if st.form_submit_button("Entra", type="primary"):
-            if hmac.compare_digest(x.encode(), pw.encode()):
-                st.session_state["_auth_ok"] = True
-                st.rerun()
-            st.error("Password non corretta.")
+    _, col_login, _ = st.columns([1, 1.1, 1])
+    with col_login:
+        S.logo_header(centrato=True)
+        with st.container(border=True):
+            st.subheader("🔐 Accedi a Collaudi")
+            with st.form("login", border=False):
+                x = st.text_input("Password", type="password")
+                if st.form_submit_button("Accedi", use_container_width=True):
+                    if hmac.compare_digest(x.encode(), pw.encode()):
+                        st.session_state["_auth_ok"] = True
+                        st.rerun()
+                    st.error("Password non corretta.")
     st.stop()
+
+
+def esci():
+    st.session_state.pop("_auth_ok", None)
+
+
+def testata_menu():
+    """Parte alta del menu laterale, come in Timbra: logo, nome app, pulsante Esci se c'è la password."""
+    S.logo_header(container=st.sidebar)
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("**Collaudi impianti**  \n" + ("Archivio su Turso" if db.kind == "turso" else "Archivio locale"))
+    if _secret("accesso", "password", "COLLAUDI_PASSWORD"):
+        st.sidebar.button("Esci", on_click=esci, key="esci_sb")
 
 
 controllo_accesso()
@@ -333,37 +331,40 @@ def page_collaudo(cid: str, sec_id: str):
     st_all = K.all_stats(main, rows)
     cop = main["cop"]
 
-    # ---- barra laterale: sezioni
-    with st.sidebar:
-        if st.button("← Elenco commesse", use_container_width=True):
-            nav()
-        st.markdown(f"### {esc(cop.get('commessa') or 'Senza commessa')}")
-        st.caption(" · ".join(x for x in [cop.get("cliente"), cop.get("macchina"), cop.get("tipo")] if x))
-        T = st_all["T"]
-        st.progress((T["done"] / T["ver"]) if T["ver"] else 0.0,
-                    text=f"{pct(T['done'], T['ver']) or 0}% · {T['done']} di {T['ver']} verifiche")
-        opts, labels = ["cop"], {"cop": "00 · Copertina"}
-        for s in defn["secs"]:
-            if s.get("hidden"):
-                continue
-            opts.append(s["id"])
-            if s.get("kind") == "anomalie":
-                an = st_all["an"]
-                extra = f" · 🔴 {an['open']} aperte" if an["open"] else (f" · {an['tot']}" if an["tot"] else "")
-            else:
-                x = st_all["per"][s["id"]]
-                extra = f" · 🔴 {x['nok']} NOK" if x["nok"] else (f" · {pct(x['done'], x['ver'])}%" if x["ver"] else "")
-            labels[s["id"]] = f"{s.get('code', '')} · {s['title']}{extra}"
-        for k, l in [("esito", "✓ Esito e firme"), ("struct", "⚙ Struttura scheda"), ("azioni", "🛠 Azioni ed esportazioni")]:
-            opts.append(k)
-            labels[k] = l
-        if sec_id not in opts:
-            sec_id = "cop"
-        sel = st.radio("Sezioni", opts, index=opts.index(sec_id), format_func=lambda k: labels[k],
-                       label_visibility="collapsed")
-        if sel != sec_id:
-            st.query_params["s"] = sel
-            sec_id = sel
+    # ---- barra laterale: sezioni (menu a pulsanti come in Timbra)
+    testata_menu()
+    sb = st.sidebar
+    if S.voce_menu(sb, "← Elenco commesse", "back", False):
+        nav()
+    T = st_all["T"]
+    sb.markdown(f'<div class="side-commessa">{esc(cop.get("commessa") or "Senza commessa")}</div>'
+                f'<div class="side-sub">{esc(" · ".join(x for x in [cop.get("cliente"), cop.get("macchina"), cop.get("tipo")] if x))}</div>',
+                unsafe_allow_html=True)
+    sb.progress((T["done"] / T["ver"]) if T["ver"] else 0.0,
+                text=f"{pct(T['done'], T['ver']) or 0}% · {T['done']} di {T['ver']} verifiche")
+    voci = [("Preparazione", "cop", "00 · Copertina")]
+    for s_ in defn["secs"]:
+        if s_.get("hidden"):
+            continue
+        if s_.get("kind") == "anomalie":
+            an = st_all["an"]
+            extra = f"  🔴 {an['open']} aperte" if an["open"] else (f"  · {an['tot']}" if an["tot"] else "")
+            voci.append(("Chiusura", s_["id"], f"{s_.get('code', '')} · {s_['title']}{extra}"))
+        else:
+            x = st_all["per"][s_["id"]]
+            extra = f"  🔴 {x['nok']} NOK" if x["nok"] else (f"  · {pct(x['done'], x['ver'])}%" if x["ver"] else "")
+            voci.append(("Verifiche", s_["id"], f"{s_.get('code', '')} · {s_['title']}{extra}"))
+    voci += [("Chiusura", "esito", "✅ Esito e firme"), ("Impostazioni", "struct", "⚙️ Struttura scheda"),
+             ("Impostazioni", "azioni", "🛠️ Azioni ed esportazioni")]
+    if sec_id not in [v[1] for v in voci]:
+        sec_id = "cop"
+    gruppo = None
+    for g, k, l in voci:
+        if g != gruppo:
+            S.titolo_menu(sb, g)
+            gruppo = g
+        if S.voce_menu(sb, l, f"{cid}_{k}", k == sec_id) and k != sec_id:
+            nav(c=cid, s=k)
 
     # ---- intestazione
     prop = st_all["prop"]
@@ -1278,16 +1279,14 @@ def main():
     if cid:
         page_collaudo(cid, qp.get("s") or "cop")
         return
-    with st.sidebar:
-        st.markdown("## 📋 Collaudi impianti")
-        st.caption("Archivio: Turso" if db.kind == "turso" else "Archivio: file locale")
-        pages = {"commesse": "Commesse", "nuovo": "Nuovo collaudo", "modelli": "Modelli", "archivio": "Archivio e backup"}
-        p = qp.get("p") or "commesse"
-        cur = "modelli" if p == "modello" else p if p in pages else "commesse"
-        sel = st.radio("Menu", list(pages), index=list(pages).index(cur), format_func=lambda k: pages[k],
-                       label_visibility="collapsed")
-        if sel != cur:
-            nav(p=sel)
+    testata_menu()
+    pages = {"commesse": "📊 Commesse", "nuovo": "➕ Nuovo collaudo", "modelli": "🧩 Modelli", "archivio": "💾 Archivio e backup"}
+    p = qp.get("p") or "commesse"
+    cur = "modelli" if p == "modello" else p if p in pages else "commesse"
+    S.titolo_menu(st.sidebar, "Collaudi")
+    for k, l in pages.items():
+        if S.voce_menu(st.sidebar, l, k, k == cur) and k != cur:
+            nav(p=k)
     if p == "nuovo":
         page_nuovo()
     elif p == "modelli":

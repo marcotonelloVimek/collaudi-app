@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+from pathlib import Path
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import (KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table,
+from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table,
                                 TableStyle)
 
 from . import calcoli as K
@@ -113,7 +114,17 @@ def genera_pdf(main: dict, rows: dict, solo_usati: bool = True) -> bytes:
     bio = io.BytesIO()
     doc = SimpleDocTemplate(bio, pagesize=page, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm,
                             bottomMargin=14 * mm, title=f"Collaudo {cop.get('commessa','')}", author="Collaudi impianti")
-    el = [Paragraph("Modulo collaudo", S_TIT), Paragraph(_x(head), S_TXT), Spacer(1, 6)]
+    el = []
+    logo = Path(__file__).with_name("vimek_logo.png")
+    titolo = [Paragraph("Modulo collaudo", S_TIT), Paragraph(_x(head), S_TXT)]
+    if logo.exists():
+        h = 16 * mm
+        t0 = Table([[Image(str(logo), width=h * 2496 / 2424, height=h), titolo]], colWidths=[h * 1.15, W - h * 1.15])
+        t0.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+        el.append(t0)
+    else:
+        el += titolo
+    el.append(Spacer(1, 6))
 
     # copertina in due colonne
     groups = main["def"]["cop"]
