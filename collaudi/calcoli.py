@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import threading
 
 from .modello import DONE, ESITO, ESITO2
 
@@ -13,6 +14,20 @@ REF_KEYS = {"nom", "minok", "maxok", "minacc", "maxacc"}
 RETE_PARAM = [("v_tri", "Tensione trifase (V)"), ("v_aux", "Tensione ausiliaria L-N (V)"),
               ("freq", "Frequenza (Hz)"), ("dv_ok", "ΔV fusibili - OK fino a (mV)"),
               ("dv_att", "ΔV fusibili - Attenzione fino a (mV)")]
+
+
+# ---------------------------------------------------------------- utente collegato
+_LOCALE = threading.local()
+
+
+def imposta_utente(nome: str) -> None:
+    """Nome di chi sta compilando (utente di Timbra): diventa il collaudatore delle righe
+    in cui inserisce un esito, quando in copertina il collaudatore di quell'area è vuoto."""
+    _LOCALE.nome = (nome or "").strip()
+
+
+def utente_corrente() -> str:
+    return getattr(_LOCALE, "nome", "")
 
 
 # ---------------------------------------------------------------- utilità
@@ -307,6 +322,15 @@ def set_cell(sec: dict, row: dict, k: str, val, ctx: dict, mode: str = "c") -> N
             dc = next((x for x in sec["cols"] if x["t"] == "date" and x["k"] in ("data", "data_ap")), None)
             if dc and not row.get(dc["k"]):
                 row[dc["k"]] = oggi()
+            chi = utente_corrente()
+            if chi:
+                for cc in sec["cols"]:
+                    if cc["t"] != "coll" or row.get(cc["k"]):
+                        continue
+                    on = cc.get("on") or [x["k"] for x in sec["cols"] if x.get("check") or x["t"] in ("esito", "esito2")]
+                    legata = k in on or (c["t"] == "mis" and any((_col(sec, o) or {}).get("t") == "calc" for o in on))
+                    if legata and not coll_name(cc.get("role") or "el", row, ctx):
+                        row[cc["k"]] = chi
 
 
 # ---------------------------------------------------------------- statistiche

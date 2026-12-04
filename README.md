@@ -41,6 +41,30 @@ password = "..."   # facoltativa, ma consigliata: l'app non ha utenti
 
 Deploy. Nella pagina *Archivio e backup* deve comparire “Archivio su Turso”.
 
+### 4. Collegamento con Timbra
+
+Con la sezione `[timbra]` nei Secrets, Collaudi:
+- usa gli **utenti di Timbra** per l'accesso (stesse credenziali);
+- propone le **commesse di Timbra** quando crei una scheda: una scheda per ogni macchina della commessa (e per FAT/SAT);
+- compila il collaudatore con il nome di chi inserisce l'esito, se in copertina non è indicato;
+- fa **modificare** solo admin e aree Automazione, Ufficio Tecnico, Produzione, Service; gli altri **consultano**.
+
+Nel database di Timbra Collaudi legge soltanto: crea per lui un token di sola lettura
+(`turso db tokens create <db-timbra> --read-only`, o l'opzione *Read only* nella dashboard).
+
+In Timbra vanno aggiunti `collaudi_link.py` (accanto a `Timbra.py`) e il `Timbra.py` aggiornato:
+compare la voce **🧪 Collaudi** nel menu, per tutti, con lo stato di ogni commessa e i pulsanti che
+aprono Collaudi già autenticati. Secrets di Timbra da aggiungere (in cima, come `TURSO_DATABASE_URL`):
+
+```toml
+COLLAUDI_DATABASE_URL = "libsql://collaudi-<account>.turso.io"
+COLLAUDI_AUTH_TOKEN = "..."   # token di sola lettura del database collaudi
+COLLAUDI_APP_URL = "https://<indirizzo-collaudi>.streamlit.app"
+COLLEGAMENTO_CHIAVE = "..."   # identica a [collegamento] chiave di Collaudi
+```
+
+Senza `[timbra]` Collaudi funziona come prima (password unica facoltativa in `[accesso]`).
+
 ### Spostare dati già inseriti in locale
 Nell'app locale: *Archivio e backup* > *Prepara backup* > *Scarica backup*.
 Nell'app su Streamlit Cloud: *Archivio e backup* > carica il file `.db` > *Carica backup*.

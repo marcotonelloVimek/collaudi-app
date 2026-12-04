@@ -226,14 +226,17 @@ class Archivio:
             d["created_at"] = d.get("created_at") or 0
         return rows
 
-    def esiste_commessa(self, commessa: str, tipo: str) -> bool:
-        return bool(self._q("SELECT 1 AS x FROM collaudi WHERE commessa=? AND tipo=?", (commessa, tipo)))
+    def esiste_commessa(self, commessa: str, tipo: str, macchina: str = "") -> bool:
+        return bool(self._q("SELECT 1 AS x FROM collaudi WHERE commessa=? AND tipo=? AND lower(trim(macchina))=lower(?)",
+                            (commessa, tipo, macchina.strip())))
 
     def _riepilogo_stmt(self, cid, main, rows):
         st = K.all_stats(main, rows)
         cop = main["cop"]
         fin = (main.get("esito") or {}).get("finale", "")
-        stats = dict(st["T"], open=st["an"]["open"], blk=st["an"]["blk"], anom=st["an"]["tot"])
+        per = [dict(st["per"][s["id"]], code=s.get("code", ""), title=s["title"]) for s in main["def"]["secs"]
+               if s["id"] in st["per"]]
+        stats = dict(st["T"], open=st["an"]["open"], blk=st["an"]["blk"], anom=st["an"]["tot"], per=per)
         return ("UPDATE collaudi SET commessa=?,cliente=?,macchina=?,tipo=?,norma=?,luogo=?,stats_json=?,prop=?,"
                 "finale=?,stato=?,data_inizio=?,data_fine=? WHERE id=?",
                 (cop.get("commessa", ""), cop.get("cliente", ""), cop.get("macchina", ""), cop.get("tipo", ""),
@@ -307,6 +310,15 @@ class Archivio:
         stmts.append(("UPDATE collaudi SET updated_at=? WHERE id=?", (now, cid)))
         self._tx(stmts)
         self.aggiorna_riepilogo(cid)
+
+    def completa_riepiloghi(self) -> int:
+        """Ricalcola i riepiloghi salvati prima che contenessero le statistiche per sezione (lette da Timbra)."""
+        n = 0
+        for d in self.elenco():
+            if "per" not in (d.get("stats") or {}):
+                self.aggiorna_riepilogo(d["id"])
+                n += 1
+        return n
 
     def max_pos(self, cid: str, sezione: str) -> float:
         r = self._q("SELECT MAX(pos) AS m FROM righe WHERE collaudo_id=? AND sezione=?", (cid, sezione))

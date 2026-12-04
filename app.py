@@ -20,6 +20,7 @@ from collaudi import calcoli as K
 from collaudi import excel as X
 from collaudi import modello as M
 from collaudi import report as R
+from collaudi import accesso as A
 from collaudi import stile as S
 from collaudi.archivio import Archivio, DBError
 
@@ -46,50 +47,147 @@ def _secret(sezione: str, chiave: str, env: str) -> str:
 
 @st.cache_resource(show_spinner="Collegamento all'archivio…")
 def get_db(url: str, token: str, path: str) -> Archivio:
-    return Archivio(path=path, turso_url=url or None, turso_token=token or None)
+    a = Archivio(path=path, turso_url=url or None, turso_token=token or None)
+    try:
+        a.completa_riepiloghi()  # statistiche per sezione, lette da Timbra
+    except DBError:
+        pass
+    return a
 
 
-def controllo_accesso():
-    """Se nei Secrets c'è [accesso] password, chiede la password prima di aprire l'app."""
-    pw = _secret("accesso", "password", "COLLAUDI_PASSWORD")
-    if not pw or st.session_state.get("_auth_ok"):
-        return
-    import hmac
+@st.cache_resource(show_spinner=False)
+def get_timbra(url: str, token: str):
+    return A.Timbra(url, token) if url and token else None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def commesse_timbra(url: str, token: str) -> list[dict]:
+    t = get_timbra(url, token)
+    return t.commesse() if t else []
+
+
+TIMBRA_DB = (_secret("timbra", "url", "TIMBRA_DATABASE_URL"), _secret("timbra", "token", "TIMBRA_AUTH_TOKEN"))
+TIMBRA_APP = _secret("timbra", "app_url", "TIMBRA_APP_URL")
+CHIAVE = _secret("collegamento", "chiave", "COLLEGAMENTO_CHIAVE")
+AREE_SCRITTURA = [a.strip() for a in _secret("permessi", "aree_scrittura", "COLLAUDI_AREE_SCRITTURA").split(",")
+                  if a.strip()] or A.AREE_SCRITTURA_DEFAULT
+
+
+def _form_login(titolo_campo_utente: bool):
     _, col_login, _ = st.columns([1, 1.1, 1])
     with col_login:
         S.logo_header(centrato=True)
         with st.container(border=True):
             st.subheader("🔐 Accedi a Collaudi")
+            if st.session_state.pop("_sso_ko", False):
+                st.warning("Il collegamento da Timbra è scaduto o non valido: accedi con le tue credenziali.")
             with st.form("login", border=False):
-                x = st.text_input("Password", type="password")
-                if st.form_submit_button("Accedi", use_container_width=True):
-                    if hmac.compare_digest(x.encode(), pw.encode()):
-                        st.session_state["_auth_ok"] = True
-                        st.rerun()
-                    st.error("Password non corretta.")
+                u = st.text_input("Nome utente", placeholder="lo stesso di Timbra") if titolo_campo_utente else ""
+                p = st.text_input("Password", type="password")
+                ok = st.form_submit_button("Accedi", use_container_width=True)
+            if titolo_campo_utente:
+                st.caption("Usa le stesse credenziali di Timbra.")
+    return ok, u, p
+
+
+def controllo_accesso():
+    """Login con gli utenti di Timbra (o accesso diretto da Timbra con collegamento firmato).
+    Senza database di Timbra configurato: password unica facoltativa, come prima."""
+    import hmac
+    sst = st.session_state
+    try:
+        timbra = get_timbra(*TIMBRA_DB)
+        tok = st.query_params.get("sso")
+        if tok:
+            del st.query_params["sso"]
+            un = A.verifica_accesso(CHIAVE, tok) if (timbra and CHIAVE) else None
+            u = timbra.utente(un) if un else None
+            if u:
+                sst["utente"] = A.utente_pubblico(u)
+            elif not sst.get("utente"):
+                sst["_sso_ko"] = True
+        if sst.get("utente"):
+            return
+        if timbra:
+            ok, un, pw = _form_login(True)
+            if ok:
+                u = timbra.login(un, pw)
+                if u:
+                    sst["utente"] = A.utente_pubblico(u)
+                    st.rerun()
+                st.error("Nome utente o password errati.")
+            st.stop()
+    except DBError as e:
+        st.error(f"Non riesco a leggere gli utenti di Timbra. {e}")
+        st.stop()
+    pw_unica = _secret("accesso", "password", "COLLAUDI_PASSWORD")
+    if not pw_unica:
+        sst["utente"] = {"username": "", "name": "", "role": "admin", "area": ""}
+        return
+    ok, _, x = _form_login(False)
+    if ok:
+        if hmac.compare_digest(x.encode(), pw_unica.encode()):
+            sst["utente"] = {"username": "", "name": "", "role": "admin", "area": ""}
+            st.rerun()
+        st.error("Password non corretta.")
     st.stop()
 
 
 def esci():
-    st.session_state.pop("_auth_ok", None)
+    for k in ("utente", "_auth_ok"):
+        st.session_state.pop(k, None)
+
+
+def link_timbra() -> str:
+    return TIMBRA_APP.rstrip("/") if TIMBRA_APP else ""
 
 
 def testata_menu():
-    """Parte alta del menu laterale, come in Timbra: logo, nome app, pulsante Esci se c'è la password."""
+    """Parte alta del menu laterale, come in Timbra: logo, utente, Esci, ritorno a Timbra."""
     S.logo_header(container=st.sidebar)
     st.sidebar.markdown("---")
-    st.sidebar.markdown("**Collaudi impianti**  \n" + ("Archivio su Turso" if db.kind == "turso" else "Archivio locale"))
-    if _secret("accesso", "password", "COLLAUDI_PASSWORD"):
+    u = st.session_state.get("utente") or {}
+    if u.get("name"):
+        ruolo = {"admin": "Amministratore", "responsabile": "Responsabile"}.get(u.get("role"), "Operatore")
+        area = f" · {u['area']}" if u.get("area") and u["area"] != "All" else ""
+        st.sidebar.markdown(f"**{u['name']}**  \n{ruolo}{area}  \n" + ("✏️ Può modificare i collaudi" if not RO else "👁️ Sola lettura"))
+    else:
+        st.sidebar.markdown("**Collaudi impianti**  \n" + ("Archivio su Turso" if db.kind == "turso" else "Archivio locale"))
+    if u.get("username") or _secret("accesso", "password", "COLLAUDI_PASSWORD"):
         st.sidebar.button("Esci", on_click=esci, key="esci_sb")
+    if link_timbra():
+        st.sidebar.link_button("↩ Torna a Timbra", link_timbra(), use_container_width=True)
+
+
+class _SolaLettura:
+    """Archivio in sola lettura per chi non può modificare: ogni scrittura viene rifiutata."""
+    _SCRITTURE = {"crea", "salva_main", "salva_righe", "sostituisci_sezione", "elimina", "salva_modello",
+                  "elimina_modello", "ripristina"}
+
+    def __init__(self, a):
+        self._a = a
+
+    def __getattr__(self, k):
+        if k in self._SCRITTURE:
+            def rifiuta(*_a, **_k):
+                raise DBError("Hai accesso in sola lettura: le modifiche ai collaudi sono riservate alle aree "
+                              + ", ".join(AREE_SCRITTURA) + ".")
+            return rifiuta
+        return getattr(self._a, k)
 
 
 controllo_accesso()
+UTENTE = st.session_state["utente"]
+RO = not A.puo_scrivere(UTENTE, AREE_SCRITTURA)
+K.imposta_utente(UTENTE.get("name", ""))
 try:
     db = get_db(_secret("turso", "url", "TURSO_DATABASE_URL"), _secret("turso", "token", "TURSO_AUTH_TOKEN"),
                 os.environ.get("COLLAUDI_DB") or str(Path(__file__).with_name("dati") / "collaudi.db"))
 except DBError as e:
     st.error(f"Non riesco ad aprire l'archivio. {e}")
     st.stop()
+if RO:
+    db = _SolaLettura(db)
 ss = st.session_state
 for k, v in {"edver": {}, "applied": {}, "idx": {}, "last_ek": {}, "myhash": {}, "flash": []}.items():
     ss.setdefault(k, v)
@@ -159,10 +257,21 @@ def page_commesse():
                 unsafe_allow_html=True)
     show_flash()
     L = db.elenco()
+    qc = st.query_params.get("commessa") or ""
+    if qc:
+        L = [d for d in L if K.norm_t(d["commessa"]) == K.norm_t(qc)]
+        b = st.columns([4, 1.6, 1.4])
+        b[0].info(f"Schede di collaudo della commessa **{qc}**: {len(L)}")
+        if not RO and b[1].button("➕ Nuova scheda per questa commessa", use_container_width=True):
+            nav(p="nuovo", commessa=qc)
+        if b[2].button("Tutte le commesse", use_container_width=True):
+            nav()
     if not L:
-        st.info("Non ci sono ancora collaudi. Crea il primo dal modello standard o importa una scheda Excel già compilata.")
-        if st.button("Nuovo collaudo", type="primary"):
-            nav(p="nuovo")
+        if not qc:
+            st.info("Non ci sono ancora collaudi." + ("" if RO else
+                    " Crea il primo dal modello standard o importa una scheda Excel già compilata."))
+            if not RO and st.button("Nuovo collaudo", type="primary"):
+                nav(p="nuovo")
         return
 
     tot = len(L)
@@ -234,15 +343,19 @@ def page_commesse():
         d = V[i]
         if c[1].button("Apri collaudo", type="primary", use_container_width=True):
             nav(c=d["id"], s="cop")
-        with c[2].popover("Duplica", use_container_width=True):
-            dlg_duplica(d["id"])
-        with c[3].popover("Elimina", use_container_width=True):
-            st.write(f"Eliminare definitivamente il collaudo **{d['commessa']} – {d['tipo']}** con tutti i suoi dati?")
-            if st.checkbox("Sì, eliminalo", key=f"del_{d['id']}"):
-                if st.button("Elimina collaudo", type="primary"):
-                    db.elimina(d["id"])
-                    flash(f"Collaudo {d['commessa']} eliminato.")
-                    nav()
+        if RO:
+            c[2].caption("Sola lettura")
+        else:
+            with c[2].popover("Duplica", use_container_width=True):
+                dlg_duplica(d["id"])
+            with c[3].popover("Elimina", use_container_width=True):
+                st.write(f"Eliminare definitivamente il collaudo **{d['commessa']} – {d['macchina']} – {d['tipo']}** "
+                         "con tutti i suoi dati?")
+                if st.checkbox("Sì, eliminalo", key=f"del_{d['id']}"):
+                    if st.button("Elimina collaudo", type="primary"):
+                        db.elimina(d["id"])
+                        flash(f"Collaudo {d['commessa']} eliminato.")
+                        nav()
 
     st.download_button("Scarica il resoconto in Excel", X.esporta_elenco(V),
                        file_name=f"Resoconto_collaudi_{dt.date.today():%Y%m%d}.xlsx",
@@ -272,17 +385,42 @@ def dlg_duplica(cid: str):
 
 # =================================================================== pagina: nuovo
 def page_nuovo():
-    st.title("Nuovo collaudo")
+    st.title("Nuova scheda di collaudo")
     show_flash()
+    if RO:
+        st.info("Hai accesso in sola lettura: le schede di collaudo le creano le aree " + ", ".join(AREE_SCRITTURA) + ".")
+        return
     models = all_models()
     t1, t2 = st.tabs(["Da un modello", "Da una scheda Excel v003 già compilata"])
     with t1:
+        try:
+            ct = commesse_timbra(*TIMBRA_DB)
+        except DBError as e:
+            ct = []
+            st.warning(f"Non riesco a leggere le commesse di Timbra: {e}")
+        sel = None
+        if ct:
+            pre = st.query_params.get("commessa") or ""
+            opz = [None] + list(range(len(ct)))
+            idx = next((i + 1 for i, x in enumerate(ct) if K.norm_t(x["nome"]) == K.norm_t(pre)), 0)
+            k = st.selectbox("Commessa di Timbra", opz, index=idx, key="nuovo_ct",
+                             format_func=lambda i: "Altra commessa (scrivila a mano)" if i is None else
+                             " · ".join(x for x in [ct[i]["nome"], ct[i]["cliente"], ct[i]["tipologia"]] if x))
+            sel = ct[k] if k is not None else None
+            if sel:
+                n = sum(1 for d in db.elenco() if K.norm_t(d["commessa"]) == K.norm_t(sel["nome"]))
+                st.caption(f"Questa commessa ha già {n} schede di collaudo. Crea una scheda per ogni macchina "
+                           "(e per FAT e SAT, se servono separate)." if n else
+                           "Prima scheda per questa commessa. Crea una scheda per ogni macchina dell'impianto.")
+        ksuf = sel["nome"] if sel else "manuale"
         with st.form("nuovo"):
             mi = st.selectbox("Modello di partenza", range(len(models)), format_func=lambda i: models[i]["name"])
             c = st.columns(3)
-            commessa = c[0].text_input("Commessa *")
-            cliente = c[1].text_input("Cliente")
-            macchina = c[2].text_input("Tipologia macchina", placeholder="Forno, spirale, trasporti…")
+            commessa = c[0].text_input("Commessa *", value=sel["nome"] if sel else "", disabled=bool(sel), key=f"nc_{ksuf}")
+            cliente = c[1].text_input("Cliente", value=sel["cliente"] if sel else "", key=f"ncl_{ksuf}")
+            macchina = c[2].text_input("Macchina *", value=sel["tipologia"] if sel else "", key=f"nm_{ksuf}",
+                                       placeholder="Forno, Spirale 1, Trasporti…",
+                                       help="Ogni macchina della commessa ha la sua scheda di collaudo.")
             c = st.columns(4)
             tipo = c[0].selectbox("Tipo collaudo", M.LISTE["tipo"])
             norma = c[1].selectbox("Norma di riferimento", M.LISTE["norma"])
@@ -290,12 +428,16 @@ def page_nuovo():
             inizio = c[3].date_input("Data inizio", value=None, format="DD/MM/YYYY")
             st.markdown('<div class="hint">PLC, HMI, collaudatori e il resto della copertina si compilano dopo.</div>',
                         unsafe_allow_html=True)
-            if st.form_submit_button("Crea collaudo", type="primary"):
+            if st.form_submit_button("Crea scheda di collaudo", type="primary"):
+                commessa = sel["nome"] if sel else commessa
                 if not commessa.strip():
                     st.error("Indica il numero di commessa.")
+                elif not macchina.strip():
+                    st.error("Indica la macchina: ogni macchina della commessa ha la sua scheda.")
                 else:
-                    if db.esiste_commessa(commessa.strip(), tipo):
-                        flash(f"Attenzione: esisteva già un collaudo {tipo} per la commessa {commessa}.", "warning")
+                    if db.esiste_commessa(commessa.strip(), tipo, macchina.strip()):
+                        flash(f"Attenzione: esisteva già una scheda {tipo} per {macchina} della commessa {commessa}.",
+                              "warning")
                     cid = db.crea(models[mi], {"commessa": commessa.strip(), "cliente": cliente.strip(),
                                                "macchina": macchina.strip(), "tipo": tipo, "norma": norma,
                                                "luogo": luogo.strip(), "data_inizio": K.to_iso(inizio)})
@@ -435,7 +577,7 @@ def page_copertina(cid, main):
                         vals[f["k"]] = st.text_input(f["l"], value=cur, key=key)
                 if g.get("id") == "coll":
                     st.caption("Il nome compare da solo nelle righe in cui si inserisce un esito, in base all’area.")
-        if st.form_submit_button("Salva copertina", type="primary"):
+        if st.form_submit_button("Salva copertina", type="primary", disabled=RO):
             main["cop"].update({k: (v.strip() if isinstance(v, str) else v) for k, v in vals.items()})
             main["rete"] = {k: v.strip() for k, v in rete_new.items() if v.strip()}
             bad = [l for k, l in K.RETE_PARAM if k in main["rete"] and not K.isnum(main["rete"][k])]
@@ -608,7 +750,7 @@ def page_sezione(cid, main, rows_all, sec):
     sk = f"{cid}|{sec['id']}"
     loaded_hash = rows_hash(rows)
     ext_change = sk in ss.myhash and ss.myhash[sk] != loaded_hash
-    structural = applica_modifiche(cid, sec, rows, ctx, sk)
+    structural = False if RO else applica_modifiche(cid, sec, rows, ctx, sk)
     if structural or ext_change:
         ss.edver[sk] = ss.edver.get(sk, 0) + 1
     isA = sec.get("kind") == "anomalie"
@@ -651,12 +793,15 @@ def page_sezione(cid, main, rows_all, sec):
         st.info("Sezione vuota. " + ("Registra qui ogni NOK o problema: è la lista delle riserve." if isA else
                 "Incolla le righe copiate da TIA Portal, Startdrive o EPLAN qui sotto, oppure aggiungile nella tabella "
                 "con il + in fondo. Se la sezione non serve per questo impianto, nascondila da Struttura scheda."))
-    st.data_editor(df, key=ek, column_config=col_config(sec, rows, ctx), hide_index=True, num_rows="dynamic",
+    st.data_editor(df, key=ek, column_config=col_config(sec, rows, ctx), hide_index=True,
+                   num_rows="fixed" if RO else "dynamic", disabled=RO,
                    use_container_width=True, height=min(720, 40 + 35 * (len(df) + 1)),
                    column_order=["●"] + [c["k"] for c in sec["cols"]])
     st.markdown('<div class="hint">Le modifiche si salvano da sole. Per eliminare righe selezionale a sinistra e premi Canc; '
                 'per aggiungerne usa la riga vuota in fondo.</div>', unsafe_allow_html=True)
 
+    if RO:
+        return
     c1, c2, c3 = st.columns(3)
     with c1.expander("Incolla da Excel / TIA Portal"):
         incolla(cid, sec, rows, ctx, sk)
@@ -820,7 +965,7 @@ def page_esito(cid, main, rows, sa):
         fin = st.selectbox("Esito finale (lo decide il responsabile)", o,
                            index=o.index(es.get("finale", "")) if es.get("finale", "") in o else 0)
         note = st.text_area("Considerazioni finali", value=es.get("note", ""), height=120)
-        if st.form_submit_button("Salva esito", type="primary"):
+        if st.form_submit_button("Salva esito", type="primary", disabled=RO):
             main["esito"] = {"finale": fin, "note": note.strip()}
             if fin and not main["cop"].get("data_fine"):
                 main["cop"]["data_fine"] = K.oggi()
@@ -863,6 +1008,8 @@ def esporta_bottoni(main, rows):
 def page_azioni(cid, main, rows):
     st.subheader("Azioni ed esportazioni")
     esporta_bottoni(main, rows)
+    if RO:
+        return
     st.divider()
     a, b = st.columns(2)
     with a.container(border=True):
@@ -1086,6 +1233,9 @@ def editor_catalogo(defn: dict, key: str) -> bool:
 
 def page_struttura_collaudo(cid, main, rows):
     st.subheader("Struttura scheda")
+    if RO:
+        st.info("Hai accesso in sola lettura: la struttura della scheda la modificano le aree " + ", ".join(AREE_SCRITTURA) + ".")
+        return
     st.caption("Le modifiche valgono solo per questo collaudo. Per cambiare i collaudi futuri modifica il modello.")
     defn = main["def"]
     key = f"c_{cid}_{int((main.get('updated_at') or 0) * 1000)}"
@@ -1136,6 +1286,8 @@ def page_modelli():
             c = st.columns([5, 1, 1, 1])
             c[0].markdown(f"**{esc(m['name'])}**  \n<span class='hint'>{esc(m.get('desc', ''))} "
                           f"{len(m['secs'])} sezioni.</span>", unsafe_allow_html=True)
+            if RO:
+                continue
             if c[1].button("Duplica", key=f"md_{m['id']}", use_container_width=True):
                 n = copy.deepcopy(m)
                 n.update(id=M.rid(), name=m["name"] + " (copia)",
@@ -1155,6 +1307,8 @@ def page_modelli():
 
 
 def page_modello(mid: str):
+    if RO:
+        nav(p="modelli")
     m = next((x for x in db.modelli() if x["id"] == mid), None)
     if not m:
         flash("Modello non trovato.", "error")
@@ -1260,6 +1414,8 @@ def page_archivio():
     if ss.get("_backup"):
         st.download_button("Scarica backup", ss["_backup"], file_name=f"collaudi_backup_{dt.date.today():%Y%m%d}.db",
                            mime="application/octet-stream")
+    if RO:
+        return
     st.markdown("#### Ripristino / importazione")
     st.caption("Carica un backup .db di questa app (per esempio per spostare i collaudi fatti in locale su Turso). "
                "I record con lo stesso identificativo vengono aggiornati, gli altri aggiunti.")
@@ -1280,7 +1436,9 @@ def main():
         page_collaudo(cid, qp.get("s") or "cop")
         return
     testata_menu()
-    pages = {"commesse": "📊 Commesse", "nuovo": "➕ Nuovo collaudo", "modelli": "🧩 Modelli", "archivio": "💾 Archivio e backup"}
+    pages = {"commesse": "📊 Commesse", "nuovo": "➕ Nuova scheda", "modelli": "🧩 Modelli", "archivio": "💾 Archivio e backup"}
+    if RO:
+        pages.pop("nuovo")
     p = qp.get("p") or "commesse"
     cur = "modelli" if p == "modello" else p if p in pages else "commesse"
     S.titolo_menu(st.sidebar, "Collaudi")
