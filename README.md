@@ -65,6 +65,19 @@ COLLEGAMENTO_CHIAVE = "..."   # identica a [collegamento] chiave di Collaudi
 
 Senza `[timbra]` Collaudi funziona come prima (password unica facoltativa in `[accesso]`).
 
+### 5. Scheda compilata dalla lista utenze (app Ordini)
+
+Quando in **Ordini** si carica la lista utenze di una commessa, Ordini salva anche i dati tecnici calcolati
+(PLC e HMI, driver con IP e motore, schede I/O con gli indirizzi, lista I/O, emergenze, tensione di rete).
+Con la sezione `[ordini]` nei Secrets (URL e token di **sola lettura** del database di Ordini):
+- *Nuova scheda → Dalla lista utenze (app Ordini)*: la scheda nasce con copertina (PLC, HMI), parametri di rete,
+  motori, drive, telegrammi, schede I/O, I/O digitali e analogici, circuiti di sicurezza e una verifica del
+  materiale arrivato per ogni ordine della commessa. Gli esiti restano da compilare.
+- *Azioni → Aggiorna dalla lista utenze*: dopo una revisione della lista aggiunge solo le righe nuove
+  (stesso indirizzo o stessa sigla = già presente), senza toccare quelle compilate.
+
+Token di sola lettura: `turso db tokens create <db-ordini> --read-only`.
+
 ### Spostare dati già inseriti in locale
 Nell'app locale: *Archivio e backup* > *Prepara backup* > *Scarica backup*.
 Nell'app su Streamlit Cloud: *Archivio e backup* > carica il file `.db` > *Carica backup*.
@@ -125,6 +138,7 @@ collaudi/modello.py    modello standard v003: sezioni, colonne, righe predefinit
 collaudi/calcoli.py    limiti, esiti, collaudatore, riepilogo ed esito proposto
 collaudi/archivio.py   archivio: Turso (API HTTP) o file SQLite locale
 collaudi/excel.py      importazione Modulo v003 ed esportazione Excel
+collaudi/da_ordini.py  scheda compilata con i dati della lista utenze salvati dall'app Ordini
 collaudi/report.py     report PDF (A4 orizzontale)
 collaudi/seed.json     checklist, prove funzionali e catalogo schede I/O ricavati dall'Excel
 ```

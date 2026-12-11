@@ -17,6 +17,7 @@ import pandas as pd
 import streamlit as st
 
 from collaudi import calcoli as K
+from collaudi import da_ordini as O
 from collaudi import excel as X
 from collaudi import modello as M
 from collaudi import report as R
@@ -68,6 +69,19 @@ def commesse_timbra(url: str, token: str) -> list[dict]:
 
 TIMBRA_DB = (_secret("timbra", "url", "TIMBRA_DATABASE_URL"), _secret("timbra", "token", "TIMBRA_AUTH_TOKEN"))
 TIMBRA_APP = _secret("timbra", "app_url", "TIMBRA_APP_URL")
+# archivio dell'app Ordini (sola lettura): dati della lista utenze e degli ordini per compilare la scheda
+ORDINI_DB = (_secret("ordini", "url", "ORDINI_DATABASE_URL"), _secret("ordini", "token", "ORDINI_AUTH_TOKEN"))
+
+
+@st.cache_resource(show_spinner=False)
+def get_ordini(url: str, token: str):
+    return O.Ordini(url, token) if url else None
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def liste_ordini(url: str, token: str) -> list[dict]:
+    o = get_ordini(url, token)
+    return o.elenco() if o else []
 CHIAVE = _secret("collegamento", "chiave", "COLLEGAMENTO_CHIAVE")
 AREE_SCRITTURA = [a.strip() for a in _secret("permessi", "aree_scrittura", "COLLAUDI_AREE_SCRITTURA").split(",")
                   if a.strip()] or A.AREE_SCRITTURA_DEFAULT
@@ -150,13 +164,27 @@ def testata_menu():
     if u.get("name"):
         ruolo = {"admin": "Amministratore", "responsabile": "Responsabile"}.get(u.get("role"), "Operatore")
         area = f" · {u['area']}" if u.get("area") and u["area"] != "All" else ""
-        st.sidebar.markdown(f"**{u['name']}**  \n{ruolo}{area}  \n" + ("✏️ Può modificare i collaudi" if not RO else "👁️ Sola lettura"))
+        st.sidebar.markdown(f"**{u['name']}**  \n{ruolo}{area}" + ("  \n👁️ Sola lettura" if RO else ""))
     else:
         st.sidebar.markdown("**Collaudi impianti**  \n" + ("Archivio su Turso" if db.kind == "turso" else "Archivio locale"))
     if u.get("username") or _secret("accesso", "password", "COLLAUDI_PASSWORD"):
         st.sidebar.button("Esci", on_click=esci, key="esci_sb")
     if link_timbra():
         st.sidebar.link_button("↩ Torna a Timbra", link_timbra(), use_container_width=True)
+
+
+def intestazione():
+    """Riga in cima alla pagina come in Timbra: saluto a sinistra, Esci a destra."""
+    u = st.session_state.get("utente") or {}
+    col_saluto, col_esci = st.columns([5, 1])
+    col_saluto.markdown(f"#### Ciao, {u['name']}!" if u.get("name") else "#### Collaudi impianti")
+    if u.get("username") or _secret("accesso", "password", "COLLAUDI_PASSWORD"):
+        col_esci.button("Esci", on_click=esci, key="logout_principale", use_container_width=True)
+
+
+def percorso(sezione: str, pagina: str = ""):
+    """Percorso 'Sezione › Pagina' sopra il titolo, come in Timbra (utile da telefono)."""
+    st.caption(f"📍 {sezione}" + (f"  ›  {pagina}" if pagina else ""))
 
 
 class _SolaLettura:
@@ -252,7 +280,7 @@ def clear_results(defn: dict, rows: dict) -> dict:
 
 # =================================================================== pagina: commesse
 def page_commesse():
-    st.title("Commesse")
+    st.subheader("📊 Commesse")
     st.markdown('<div class="hint">Resoconto di tutti i collaudi. Seleziona una commessa per aprirla e compilarla.</div>',
                 unsafe_allow_html=True)
     show_flash()
@@ -385,13 +413,15 @@ def dlg_duplica(cid: str):
 
 # =================================================================== pagina: nuovo
 def page_nuovo():
-    st.title("Nuova scheda di collaudo")
+    st.subheader("➕ Nuova scheda di collaudo")
     show_flash()
     if RO:
         st.info("Hai accesso in sola lettura: le schede di collaudo le creano le aree " + ", ".join(AREE_SCRITTURA) + ".")
         return
     models = all_models()
-    t1, t2 = st.tabs(["Da un modello", "Da una scheda Excel v003 già compilata"])
+    t0, t1, t2 = st.tabs(["Dalla lista utenze (app Ordini)", "Da un modello", "Da una scheda Excel v003 già compilata"])
+    with t0:
+        nuovo_da_ordini(models)
     with t1:
         try:
             ct = commesse_timbra(*TIMBRA_DB)
@@ -462,6 +492,125 @@ def page_nuovo():
             nav(c=cid, s="cop")
 
 
+def _etichetta_lista(x: dict) -> str:
+    return " · ".join(str(v) for v in (f"#{x['ordine_id']}", x.get("commessa"), x.get("impianto"), x.get("macchine"),
+                                        x.get("lista"), f"aggiornata {x.get('aggiornato_il', '')}") if v)
+
+
+def nuovo_da_ordini(models: list[dict]):
+    """Scheda già compilata con i dati che Ordini ha calcolato dalla lista utenze (I/O, driver, schede, PLC/HMI)."""
+    if not ORDINI_DB[0]:
+        st.info("Per compilare la scheda dalla lista utenze collega l'archivio dell'app Ordini: nei Secrets di "
+                "Collaudi aggiungi la sezione `[ordini]` con `url` e `token` (sola lettura) del database di Ordini.")
+        return
+    try:
+        liste = liste_ordini(*ORDINI_DB)
+    except DBError as e:
+        st.error(f"Non riesco a leggere l'archivio di Ordini: {e}")
+        return
+    if not liste:
+        st.info("In Ordini non ci sono ancora liste utenze caricate. Carica la lista utenze della commessa in "
+                "**Ordini → Ordine da lista utenze**: i dati per la scheda si salvano da soli.")
+        return
+    st.write("Scegli la lista utenze caricata in Ordini: la scheda nasce con copertina (PLC, HMI), parametri di "
+             "rete, motori, drive, schede I/O, I/O digitali e analogici, circuiti di sicurezza, telegrammi e la "
+             "verifica del materiale arrivato. Gli **esiti** restano da compilare.")
+    pre = O.cifre(st.query_params.get("commessa") or "")
+    vis = [x for x in liste if not pre or O.cifre(x["commessa"]) == pre] or liste
+    k = st.selectbox("Lista utenze", range(len(vis)), format_func=lambda i: _etichetta_lista(vis[i]), key="no_lista")
+    scelta = vis[k]
+    try:
+        o = get_ordini(*ORDINI_DB)
+        dati = o.dati(scelta["ordine_id"])
+        materiale = o.materiale(scelta["commessa"])
+    except DBError as e:
+        st.error(f"Non riesco a leggere i dati della lista: {e}")
+        return
+    try:
+        ct = commesse_timbra(*TIMBRA_DB)
+    except DBError:
+        ct = []
+    tim = next((x for x in ct if O.cifre(x["nome"]) == O.cifre(dati.get("commessa"))), None)
+    rete = dati.get("rete") or {}
+    ul = (rete.get("v_tri") or 0) >= 440 and (rete.get("freq") or 0) == 60
+    ksuf = scelta["ordine_id"]
+    with st.form(f"nuovo_ordini_{ksuf}"):
+        mi = st.selectbox("Modello di partenza", range(len(models)), format_func=lambda i: models[i]["name"],
+                          key=f"no_m_{ksuf}")
+        c = st.columns(3)
+        commessa = c[0].text_input("Commessa *", value=tim["nome"] if tim else dati.get("commessa", ""),
+                                   key=f"no_c_{ksuf}")
+        cliente = c[1].text_input("Cliente", value=(tim or {}).get("cliente") or dati.get("impianto", ""),
+                                  key=f"no_cl_{ksuf}")
+        macchina = c[2].text_input("Macchina *", value=", ".join(dati.get("macchine") or [])
+                                   or (tim or {}).get("tipologia", ""), key=f"no_mac_{ksuf}")
+        c = st.columns(4)
+        tipo = c[0].selectbox("Tipo collaudo", M.LISTE["tipo"], key=f"no_t_{ksuf}")
+        norme = M.LISTE["norma"]
+        norma = c[1].selectbox("Norma di riferimento", norme, index=norme.index("UL") if ul and "UL" in norme else 0,
+                               key=f"no_n_{ksuf}", help="Proposta dalla tensione delle utenze (480 V 60 Hz = UL)")
+        luogo = c[2].text_input("Luogo collaudo", key=f"no_l_{ksuf}")
+        inizio = c[3].date_input("Data inizio", value=None, format="DD/MM/YYYY", key=f"no_d_{ksuf}")
+        model = models[mi]
+        cop_o, rete_o, righe, conta = O.costruisci(model, dati, materiale)
+        titoli = {s["id"]: s["title"] for s in model["secs"]}
+        st.markdown('<div class="hint">Verranno compilate: ' + " · ".join(
+            f"{esc(titoli.get(sid, sid))} <b>{n}</b>" for sid, n in conta.items()) +
+            (f" · rete {rete_o.get('v_tri', '')} V {rete_o.get('freq', '')} Hz" if rete_o else "") + "</div>",
+            unsafe_allow_html=True)
+        if st.form_submit_button("Crea scheda di collaudo compilata", type="primary"):
+            if not commessa.strip() or not macchina.strip():
+                st.error("Indica commessa e macchina.")
+            else:
+                if db.esiste_commessa(commessa.strip(), tipo, macchina.strip()):
+                    flash(f"Attenzione: esisteva già una scheda {tipo} per {macchina} della commessa {commessa}.",
+                          "warning")
+                cop = {"commessa": commessa.strip(), "cliente": cliente.strip(), "macchina": macchina.strip(),
+                       "tipo": tipo, "norma": norma, "luogo": luogo.strip(), "data_inizio": K.to_iso(inizio),
+                       "_ordini_id": scelta["ordine_id"], **cop_o}
+                rows = {s["id"]: copy.deepcopy(s.get("rows", [])) + righe.get(s["id"], []) for s in model["secs"]}
+                cid = db.crea(model, cop, rows, rete_o)
+                flash(f"Scheda compilata dalla lista utenze di Ordini: {sum(conta.values())} righe.")
+                nav(c=cid, s="cop")
+
+
+def aggiorna_da_ordini(cid: str, main: dict, rows: dict):
+    """Aggiunge alla scheda le righe nuove della lista utenze (dopo una revisione) senza toccare gli esiti."""
+    st.markdown("**Aggiorna dalla lista utenze (app Ordini)**")
+    if not ORDINI_DB[0]:
+        st.caption("Collega l'archivio di Ordini nei Secrets (`[ordini]` url e token) per usare questa funzione.")
+        return
+    try:
+        liste = liste_ordini(*ORDINI_DB)
+    except DBError as e:
+        st.caption(f"Non riesco a leggere l'archivio di Ordini: {e}")
+        return
+    cop = main["cop"]
+    vis = [x for x in liste if O.cifre(x["commessa"]) == O.cifre(cop.get("commessa"))]
+    if not vis:
+        st.caption("In Ordini non c'è una lista utenze per questa commessa.")
+        return
+    ids = [x["ordine_id"] for x in vis]
+    k = st.selectbox("Lista utenze", range(len(vis)), index=ids.index(cop["_ordini_id"]) if cop.get("_ordini_id") in ids
+                     else 0, format_func=lambda i: _etichetta_lista(vis[i]), key=f"ao_{cid}")
+    st.caption("Aggiunge solo le righe che non ci sono (stesso indirizzo o stessa sigla); quelle presenti e i loro "
+               "esiti restano come sono. Completa anche PLC e HMI in copertina se sono vuoti.")
+    if st.button("Aggiungi le righe nuove", key=f"aob_{cid}"):
+        o = get_ordini(*ORDINI_DB)
+        cop_o, rete_o, nuove, _ = O.costruisci(main["def"], o.dati(vis[k]["ordine_id"]), o.materiale(cop.get("commessa")))
+        da_agg, n = O.unisci(main["def"], rows, nuove)
+        for sid, rs in da_agg.items():
+            mx = db.max_pos(cid, sid)
+            db.salva_righe(cid, sid, [(mx + 1 + i, dict(r, _id=M.rid())) for i, r in enumerate(rs)], [])
+            ss.edver[f"{cid}|{sid}"] = ss.edver.get(f"{cid}|{sid}", 0) + 1
+        vuoti = {k2: v for k2, v in cop_o.items() if not cop.get(k2)}
+        if vuoti or cop.get("_ordini_id") != vis[k]["ordine_id"]:
+            main["cop"].update(vuoti, _ordini_id=vis[k]["ordine_id"])
+            db.salva_main(cid, main)
+        flash(f"Aggiunte {n} righe nuove dalla lista utenze." if n else "Nessuna riga nuova: la scheda è già allineata.")
+        st.rerun()
+
+
 # =================================================================== collaudo
 def page_collaudo(cid: str, sec_id: str):
     got = db.carica(cid)
@@ -509,18 +658,21 @@ def page_collaudo(cid: str, sec_id: str):
             nav(c=cid, s=k)
 
     # ---- intestazione
+    intestazione()
     prop = st_all["prop"]
     fin = (main.get("esito") or {}).get("finale", "")
     v = fin or prop
-    st.markdown(
-        f'<div class="plate"><div><small>Commessa</small><div class="big">{esc(cop.get("commessa") or "—")}</div></div>'
-        f'<div><small>Cliente</small><b>{esc(cop.get("cliente") or "—")}</b></div>'
-        f'<div><small>Macchina</small><b>{esc(cop.get("macchina") or "—")}</b></div>'
-        f'<div><small>Collaudo</small><b>{esc(cop.get("tipo") or "—")}</b></div>'
-        f'<div><small>Norma</small><b>{esc(cop.get("norma") or "—")}</b></div>'
-        f'<div><small>{"Esito finale" if fin else "Esito proposto"}</small>'
-        f'<span class="badge {verdict_cls(v)}">{esc(v or "Da iniziare")}</span></div></div>',
-        unsafe_allow_html=True)
+    etichette = {"cop": "Copertina", "esito": "Esito e firme", "struct": "Struttura scheda", "azioni": "Azioni"}
+    sec_nome = etichette.get(sec_id) or next((x["title"] for x in defn["secs"] if x["id"] == sec_id), "")
+    percorso(f"🧪 Commessa {cop.get('commessa') or '—'} · {cop.get('macchina') or 'macchina'}", sec_nome)
+    m = st.columns([1.1, 1.4, 1.4, 1, 1.8])
+    m[0].metric("Commessa", cop.get("commessa") or "—")
+    m[1].metric("Cliente", cop.get("cliente") or "—")
+    m[2].metric("Macchina", cop.get("macchina") or "—")
+    m[3].metric("Collaudo", cop.get("tipo") or "—")
+    m[4].metric("Esito finale" if fin else "Esito proposto",
+                (v.replace("COLLAUDO ", "").capitalize() if v else "Da iniziare"),
+                delta=f"{pct(st_all['T']['done'], st_all['T']['ver']) or 0}% eseguito", delta_color="off")
     show_flash()
 
     if sec_id == "cop":
@@ -1011,6 +1163,8 @@ def page_azioni(cid, main, rows):
     if RO:
         return
     st.divider()
+    with st.container(border=True):
+        aggiorna_da_ordini(cid, main, rows)
     a, b = st.columns(2)
     with a.container(border=True):
         st.markdown("**Duplica il collaudo** (per esempio dal FAT al SAT)")
@@ -1276,7 +1430,7 @@ def page_struttura_collaudo(cid, main, rows):
 
 # =================================================================== modelli
 def page_modelli():
-    st.title("Modelli")
+    st.subheader("🧩 Modelli")
     st.markdown('<div class="hint">Un modello è la scheda vuota da cui parte ogni collaudo: sezioni, colonne, righe '
                 'predefinite e campi della copertina. Lo standard v003 non si modifica: duplicalo per creare varianti '
                 '(forno, spirale, trasporti…).</div>', unsafe_allow_html=True)
@@ -1315,7 +1469,7 @@ def page_modello(mid: str):
         nav(p="modelli")
     if st.button("← Modelli"):
         nav(p="modelli")
-    st.title(f"Modello: {m['name']}")
+    st.subheader(f"🧩 Modello: {m['name']}")
     show_flash()
     key = f"m_{mid}_{ss.get('mver_' + mid, 0)}"
 
@@ -1400,7 +1554,7 @@ def page_modello(mid: str):
 
 # =================================================================== impostazioni
 def page_archivio():
-    st.title("Archivio e backup")
+    st.subheader("💾 Archivio e backup")
     show_flash()
     if db.kind == "turso":
         st.success(f"Archivio su Turso: `{db.descr}`")
@@ -1436,6 +1590,7 @@ def main():
         page_collaudo(cid, qp.get("s") or "cop")
         return
     testata_menu()
+    intestazione()
     pages = {"commesse": "📊 Commesse", "nuovo": "➕ Nuova scheda", "modelli": "🧩 Modelli", "archivio": "💾 Archivio e backup"}
     if RO:
         pages.pop("nuovo")
