@@ -567,11 +567,105 @@ def nuovo_da_ordini(models: list[dict]):
                           "warning")
                 cop = {"commessa": commessa.strip(), "cliente": cliente.strip(), "macchina": macchina.strip(),
                        "tipo": tipo, "norma": norma, "luogo": luogo.strip(), "data_inizio": K.to_iso(inizio),
-                       "_ordini_id": scelta["ordine_id"], **cop_o}
+                       "_ordini_id": scelta["ordine_id"], "_ordini_agg": scelta.get("aggiornato_il", ""), **cop_o}
                 rows = {s["id"]: copy.deepcopy(s.get("rows", [])) + righe.get(s["id"], []) for s in model["secs"]}
                 cid = db.crea(model, cop, rows, rete_o)
                 flash(f"Scheda compilata dalla lista utenze di Ordini: {sum(conta.values())} righe.")
                 nav(c=cid, s="cop")
+
+
+def _modello_per(models: list[dict], macchina: str) -> dict:
+    """Un modello che nel nome ha la macchina (es. «Spirale»), altrimenti lo standard."""
+    m = K.norm_t(macchina)
+    return next((x for x in models if not x.get("builtin") and m and (m in K.norm_t(x["name"])
+                 or K.norm_t(x["name"]).replace("modello", "").strip() in m)), models[0])
+
+
+def sincronizza_ordini(forza: bool = False) -> None:
+    """Schede di collaudo create e aggiornate da sole con le liste utenze caricate in Ordini.
+    - lista nuova: se la commessa non ha già una scheda per quella macchina, la crea (FAT, modello standard o
+      quello con il nome della macchina); se c'è una scheda della stessa commessa e macchina, la collega;
+    - lista aggiornata in Ordini: aggiunge alle schede collegate solo le righe nuove (gli esiti non si toccano).
+    Gira al massimo una volta al minuto per sessione e solo per chi può modificare i collaudi."""
+    import time
+    if RO or not ORDINI_DB[0] or (not forza and time.time() - ss.get("_sync_ordini", 0) < 60):
+        return
+    ss["_sync_ordini"] = time.time()
+    try:
+        liste = liste_ordini(*ORDINI_DB)
+        if not liste:
+            return
+        o = get_ordini(*ORDINI_DB)
+        try:
+            ct = commesse_timbra(*TIMBRA_DB)
+        except DBError:
+            ct = []
+        schede = db.elenco()
+        models = all_models()
+        create, aggiornate = [], []
+        for lista in liste:
+            if lista.get("stato") == "Annullato":
+                continue
+            cif = O.cifre(lista["commessa"])
+            stesse = [d for d in schede if O.cifre(d["commessa"]) == cif]
+            caricate = [(d, *db.carica(d["id"])) for d in stesse]
+            collegate = [x for x in caricate if x[1]["cop"].get("_ordini_id") == lista["ordine_id"]]
+            if not collegate:  # una scheda della stessa commessa e macchina, non ancora collegata?
+                mac = K.norm_t(lista.get("macchine"))
+                collegate = [x for x in caricate if not x[1]["cop"].get("_ordini_id")
+                             and (not mac or K.norm_t(x[1]["cop"].get("macchina")) == mac)]
+            if not collegate:
+                if stesse and not lista.get("macchine"):
+                    continue  # commessa con schede fatte a mano e lista senza macchina: non indovino
+                dati = o.dati(lista["ordine_id"])
+                tim = next((x for x in ct if O.cifre(x["nome"]) == cif), None)
+                macchina = ", ".join(dati.get("macchine") or []) or (tim or {}).get("tipologia") or "Impianto"
+                model = _modello_per(models, macchina)
+                materiale = o.materiale(lista["commessa"])
+                cop_o, rete_o, righe, conta = O.costruisci(model, dati, materiale)
+                rete = dati.get("rete") or {}
+                ul = (rete.get("v_tri") or 0) >= 440 and (rete.get("freq") or 0) == 60
+                cop = {"commessa": (tim or {}).get("nome") or dati.get("commessa", ""),
+                       "cliente": (tim or {}).get("cliente") or dati.get("impianto", ""), "macchina": macchina,
+                       "tipo": "FAT", "norma": "UL" if ul else "CE", "_ordini_id": lista["ordine_id"],
+                       "_ordini_agg": lista.get("aggiornato_il", ""), "_ordini_mat": json.dumps(materiale, sort_keys=True),
+                       **cop_o}
+                rows = {s["id"]: copy.deepcopy(s.get("rows", [])) + righe.get(s["id"], []) for s in model["secs"]}
+                db.crea(model, cop, rows, rete_o)
+                create.append(f"{cop['commessa']} · {macchina}")
+                continue
+            materiale = o.materiale(lista["commessa"])
+            firma_mat = json.dumps(materiale, sort_keys=True)
+            for d, main, rows in collegate:
+                cop = main["cop"]
+                if cop.get("_ordini_id") == lista["ordine_id"] and cop.get("_ordini_agg", "") >= lista.get(
+                        "aggiornato_il", "") and cop.get("_ordini_mat") == firma_mat:
+                    continue  # già allineata (lista e arrivi del materiale)
+                cop_o, _, nuove, _ = O.costruisci(main["def"], o.dati(lista["ordine_id"]), materiale)
+                da_agg, n = O.unisci(main["def"], rows, nuove)
+                # verifiche del materiale già presenti: aggiorno la nota con i pezzi arrivati
+                note = {r.get("descr"): r.get("note") for r in nuove.get("checklist", []) if r.get("cat") == "Materiale"}
+                pos = {r["_id"]: i for i, r in enumerate(rows.get("checklist", []))}
+                cambiate = [(pos[r["_id"]], dict(r, note=note[r.get("descr")])) for r in rows.get("checklist", [])
+                            if r.get("cat") == "Materiale" and r.get("descr") in note and r.get("note") != note[r.get("descr")]]
+                if cambiate:
+                    db.salva_righe(d["id"], "checklist", cambiate, [])
+                    ss.edver[f"{d['id']}|checklist"] = ss.edver.get(f"{d['id']}|checklist", 0) + 1
+                for sid, rs in da_agg.items():
+                    mx = db.max_pos(d["id"], sid)
+                    db.salva_righe(d["id"], sid, [(mx + 1 + i, dict(r, _id=M.rid())) for i, r in enumerate(rs)], [])
+                    ss.edver[f"{d['id']}|{sid}"] = ss.edver.get(f"{d['id']}|{sid}", 0) + 1
+                main["cop"].update({k: v for k, v in cop_o.items() if not cop.get(k)}, _ordini_mat=firma_mat,
+                                   _ordini_id=lista["ordine_id"], _ordini_agg=lista.get("aggiornato_il", ""))
+                db.salva_main(d["id"], main)
+                if n:
+                    aggiornate.append(f"{cop.get('commessa')} · {cop.get('macchina')} (+{n} righe)")
+        if create:
+            flash("📋 Schede di collaudo create dalla lista utenze di Ordini: " + ", ".join(create) + ".")
+        if aggiornate:
+            flash("🔄 Schede aggiornate con le novità della lista utenze: " + ", ".join(aggiornate) + ".", "info")
+    except DBError as e:
+        flash(f"Non riesco a sincronizzare le schede con Ordini: {e}", "warning")
 
 
 def aggiorna_da_ordini(cid: str, main: dict, rows: dict):
@@ -605,7 +699,7 @@ def aggiorna_da_ordini(cid: str, main: dict, rows: dict):
             ss.edver[f"{cid}|{sid}"] = ss.edver.get(f"{cid}|{sid}", 0) + 1
         vuoti = {k2: v for k2, v in cop_o.items() if not cop.get(k2)}
         if vuoti or cop.get("_ordini_id") != vis[k]["ordine_id"]:
-            main["cop"].update(vuoti, _ordini_id=vis[k]["ordine_id"])
+            main["cop"].update(vuoti, _ordini_id=vis[k]["ordine_id"], _ordini_agg=vis[k].get("aggiornato_il", ""))
             db.salva_main(cid, main)
         flash(f"Aggiunte {n} righe nuove dalla lista utenze." if n else "Nessuna riga nuova: la scheda è già allineata.")
         st.rerun()
@@ -1585,6 +1679,7 @@ def page_archivio():
 # =================================================================== router
 def main():
     qp = st.query_params
+    sincronizza_ordini()
     cid = qp.get("c")
     if cid:
         page_collaudo(cid, qp.get("s") or "cop")

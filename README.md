@@ -70,6 +70,11 @@ Senza `[timbra]` Collaudi funziona come prima (password unica facoltativa in `[a
 Quando in **Ordini** si carica la lista utenze di una commessa, Ordini salva anche i dati tecnici calcolati
 (PLC e HMI, driver con IP e motore, schede I/O con gli indirizzi, lista I/O, emergenze, tensione di rete).
 Con la sezione `[ordini]` nei Secrets (URL e token di **sola lettura** del database di Ordini):
+- **In automatico**: quando qualcuno che può modificare i collaudi apre l'app, per ogni lista utenze nuova
+  caricata in Ordini viene creata la scheda (FAT, modello standard o quello che ha nel nome la macchina); se la
+  commessa ha già una scheda per quella macchina, viene collegata e completata. Quando in Ordini la lista cambia
+  o arriva materiale, le schede collegate ricevono le righe nuove e l'avanzamento del materiale, senza toccare
+  gli esiti. Il controllo si fa al massimo una volta al minuto.
 - *Nuova scheda → Dalla lista utenze (app Ordini)*: la scheda nasce con copertina (PLC, HMI), parametri di rete,
   motori, drive, telegrammi, schede I/O, I/O digitali e analogici, circuiti di sicurezza e una verifica del
   materiale arrivato per ogni ordine della commessa. Gli esiti restano da compilare.
