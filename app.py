@@ -283,11 +283,22 @@ def page_commesse():
     st.subheader("📊 Commesse")
     st.markdown('<div class="hint">Resoconto di tutti i collaudi. Seleziona una commessa per aprirla e compilarla.</div>',
                 unsafe_allow_html=True)
+    if ORDINI_DB[0] and not RO:
+        b1, b2 = st.columns([4, 1.4])
+        b1.caption("Le schede si creano e si compilano da sole con le liste utenze caricate in Ordini "
+                   "(controllo automatico ogni minuto).")
+        if b2.button("🔄 Controlla subito Ordini", use_container_width=True, key="sync_ora"):
+            getattr(liste_ordini, "clear", lambda: None)()  # rilegge subito le liste di Ordini
+            sincronizza_ordini(forza=True)
+            if not ss.flash:
+                flash("Nessuna novità in Ordini: le schede sono già allineate.", "info")
+            st.rerun()
     show_flash()
     L = db.elenco()
     qc = st.query_params.get("commessa") or ""
     if qc:
-        L = [d for d in L if K.norm_t(d["commessa"]) == K.norm_t(qc)]
+        L = [d for d in L if K.norm_t(d["commessa"]) == K.norm_t(qc)
+             or (O.cifre(qc) and O.cifre(d["commessa"]) == O.cifre(qc))]  # 079626 = C079626
         b = st.columns([4, 1.6, 1.4])
         b[0].info(f"Schede di collaudo della commessa **{qc}**: {len(L)}")
         if not RO and b[1].button("➕ Nuova scheda per questa commessa", use_container_width=True):
